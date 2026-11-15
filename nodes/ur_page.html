@@ -1,3 +1,5 @@
+<script src="./ur_page/lib/ur_multipage.js"></script>
+<script src="./ur_page/lib/ur_multipage_editor.js"></script>
 <script type="text/javascript">
     // convert to i18 text
     function c_ur_page(x) {
@@ -26,32 +28,15 @@
             expression: {
                 value: '',
                 validate: function (v) {
-                    if (!this.pageType !== 'multi' || !this.isMulti) {
+                    var multi = this.pageType === 'multi' || (this.pageType === 'inherited' && this.isMulti);
+                    if (!multi || this.inheritInst) {
                         return true;
-                    } else {
-                        let expression = v || '';
-                        let validLen = v.length > 0;
-                        let validExp = v.toLowerCase().includes('{x}');
-                        let valid = validLen && validExp;
-
-                        if (!validLen) {
-                            $('#length-invalid').css({ display: 'block' });
-                        } else {
-                            $('#length-invalid').css({ display: 'none' });
-                        }
-
-                        if (!validExp) {
-                            $('#expression-invalid').css({ display: 'block' });
-                        } else {
-                            $('#expression-invalid').css({ display: 'none' });
-                        }
-
-                        $('#node-config-input-expression').toggleClass('input-error', !valid);
-
-                        return valid;
                     }
+                    return /\{(name|x)\}/i.test(v || '');
                 },
             },
+            // instance table (see nodes/lib/ur_multipage.js); `expression` and `instances` are derived from it
+            multi: { value: null },
             instances: {
                 value: [
                     {
@@ -172,7 +157,13 @@
                 $('#node-config-input-inherit-instances-info').hide();
             }
 
+            var currentRefPage = node.refPage;
+
             function syncInheritedInstancesForRefPage(refId) {
+                currentRefPage = refId;
+                if (node._mpEditor) {
+                    node._mpEditor.refresh();
+                }
                 var refPageIsMulti = false;
                 if (refId && refId !== 'none') {
                     var refPageNode = RED.nodes.node(refId);
@@ -235,6 +226,9 @@
                         $('#instances-map').hide();
                         break;
                 }
+                if (node._mpEditor) {
+                    node._mpEditor.refresh();
+                }
             });
 
             if (node.pageType) {
@@ -249,153 +243,25 @@
             }
 
 
-            $('#node-config-input-instance-expressions-list')
-                .css('min-height', '150px')
-                .editableList({
-                    sortable: true,
-                    removable: true,
-                    addButton: true,
-                    addItem: function (container, index, opt) {
-                        if (!opt.hasOwnProperty('instance')) {
-                            opt.instance = {
-                                names: { input: '', _arr: [] },
-                                param: { input: [], _arr: [] },
-                            };
-                        }
-
-                        let instance = opt.instance;
-
-                        let rawInstanceNames = instance.names.input || '';
-                        let arrInstanceNames = [...rawToArr(rawInstanceNames)];
-
-                        container.css({
-                            overflow: 'hidden',
-                            whitespace: 'nowrap',
-                        });
-
-                        var row = $('<div/>')
-                            .css({ display: 'flex', 'justify-content': 'space-evenly' })
-                            .appendTo(container);
-
-                        var instNamesInputField = $('<input/>', {
-                            class: 'node-config-input-instance-name',
-                            id: 'instance-name-' + index,
-                            type: 'text',
-                            style: 'width: 40%',
-                            placeholder: 'instance name',
-                        })
-                            .appendTo(row)
-                            .val(rawInstanceNames);
-
-                        var addInstanceParamBtn = $(
-                            '<a href="#" class="editor-button-small" style="align-self: flex-end"> <i class="fa fa-plus"></i></a>'
-                        ).css({ 'text-align': 'center', padding: '0' });
-
-                        addInstanceParamBtn.on('click', function (evt) {
-                            instanceParamField.editableList('addItem', {});
-                            evt.stopPropagation();
-                            evt.preventDefault();
-                        });
-
-                        var instanceParamField = $('<ol>', {
-                            class: 'node-config-input-instance-parameters-list',
-                            id: 'node-config-input-instance-parameters-list-' + index,
-                        })
-                            .appendTo(row)
-                            .editableList({
-                                header: $('<div>')
-                                    .append(
-                                        $.parseHTML(
-                                            '<div id="instance-param-field-header" style="color: #5d5d5d; font-size: 14px;">instance parameters</div>'
-                                        )
-                                    )
-                                    .append(addInstanceParamBtn)
-                                    .css({ display: 'flex', padding: '6px 8px', 'justify-content': 'space-between' }),
-                                addButton: false,
-                                removable: true,
-                                height: 'auto',
-                                connectWith: '.node-config-input-instance-parameter',
-                                addItem: function (container, i, parameter) {
-                                    container.css({ padding: '0' });
-
-                                    let idx = i;
-
-                                    if (!parameter.hasOwnProperty('input')) {
-                                        parameter.input = [{ variable: '', values: '' }];
-                                        idx = 0;
-                                    }
-
-                                    let param = parameter;
-
-                                    let rawValues = param.input[idx].values;
-                                    let arrValues = rawToArr(rawValues);
-
-                                    var paramRow = $('<div>', {
-                                        class: 'node-input-instance-parameter',
-                                        id: 'node-input-instance-parameter-' + index + '-' + idx,
-                                    })
-                                        .css({ display: 'flex', 'justify-content': 'space-evenly', padding: 0 })
-                                        .appendTo(container);
-
-                                    var instParamVarInputField = $('<input/>', {
-                                        class: 'node-config-input-instance-parameter-variable',
-                                        id: 'instance-parameter-variable-' + index + '-' + idx,
-                                        type: 'text',
-                                        placeholder: 'variable',
-                                    })
-                                        .appendTo(paramRow)
-                                        .val(param.input[idx].variable);
-
-                                    var instParamValInputField = $('<input/>', {
-                                        class: 'node-config-input-instance-parameter-value',
-                                        id: 'instance-parameter-values-' + index + '-' + idx,
-                                        type: 'text',
-                                        placeholder: 'values',
-                                    })
-                                        .appendTo(paramRow)
-                                        .val(param.input[idx].values);
-
-                                    instNamesInputField
-                                        .add(instParamValInputField)
-                                        .on('change keyup paste', function () {
-                                            rawInstanceNames = instNamesInputField.val();
-                                            rawValues = instParamValInputField.val();
-
-                                            arrInstanceNames = rawToArr(rawInstanceNames);
-                                            arrValues = rawToArr(rawValues);
-
-                                            let valid =
-                                                arrInstanceNames.length !== 0 &&
-                                                arrValues.length !== 0 &&
-                                                arrInstanceNames.length === arrValues.length;
-
-                                            instNamesInputField.toggleClass('input-error', !valid);
-                                            instParamValInputField.toggleClass('input-error', !valid);
-                                            $(
-                                                '#node-config-input-instance-expressions-list .red-ui-editableList-header'
-                                            ).toggleClass('input-error', !valid);
-                                        });
-                                },
-                            });
-
-                        if (instance.param && instance.param.input.length > 0) {
-                            let size = instance.param.input.length;
-                            for (let i = 0; i < size; i++) {
-                                $('#node-config-input-instance-parameters-list-' + index).editableList(
-                                    'addItem',
-                                    instance.param
-                                );
-                            }
-                        }
+            // Multi Page instance table
+            node._mpEditor = null;
+            if (window.URMultiPageEditor && window.URMultiPage) {
+                node._mpEditor = URMultiPageEditor.mount($('#ur-mp-editor'), {
+                    node: node,
+                    getPageType: function () {
+                        return $('#node-config-input-page-type').val();
                     },
+                    getDefaultTemplate: function () {
+                        var ref =
+                            typeof window.getSelectedRefPage === 'function' ? window.getSelectedRefPage() : null;
+                        return ref || currentRefPage || node.refPage;
+                    },
+                    expressionInput: $('#node-config-input-expression'),
                 });
-
-            if (node.instances) {
-                for (let i = 0; i < node.instances.length; i++) {
-                    $('#node-config-input-instance-expressions-list').editableList('addItem', {
-                        instance: node.instances[i],
-                    });
-                }
+            } else {
+                $('#ur-mp-editor').html(
+                    '<div style="color:#b3261e">The instance table could not load (ur_page/lib). Instances are kept as they are.</div>'
+                );
             }
         },
         oneditsave: function () {
@@ -451,64 +317,18 @@
                 this.isSingle = false;
                 this.isMulti = true;
 
-                let instances = $('#node-config-input-instance-expressions-list').editableList('items');
-                let node = this;
-
-                node.instances = [];
-
-                instances.each(function (index, inst) {
-                    let container = $(this);
-
-                    let parameters = container
-                        .find('.node-config-input-instance-parameters-list')
-                        .editableList('items');
-
-                    let rawNames = container.find('.node-config-input-instance-name').val();
-                    let namesArr = rawToArr(rawNames);
-
-                    let rawParams = [];
-                    let paramsArr = [];
-
-                    // build rawParams
-                    parameters.each((i, p) => {
-                        let rawParamVar = p.find('.node-config-input-instance-parameter-variable').val();
-                        let rawParamVals = p.find('.node-config-input-instance-parameter-value').val();
-
-                        if (rawParamVar && rawParamVals) {
-                            rawParams.push({ variable: rawParamVar, values: rawParamVals });
-                        }
-                    });
-
-                    // build paramsArr
-                    namesArr.forEach((n, i) => {
-                        let paramObj = {};
-
-                        parameters.each((ii, p) => {
-                            let rawParamVar = p.find('.node-config-input-instance-parameter-variable').val();
-                            let rawParamVals = rawToArr(p.find('.node-config-input-instance-parameter-value').val());
-
-                            if (rawParamVar && rawParamVals) {
-                                paramObj[rawParamVar] = rawParamVals[i];
-                            }
-                        });
-
-                        paramsArr.push(paramObj);
-                    });
-
-                    let i = {
-                        names: {
-                            input: rawNames,
-                            _arr: [...namesArr],
-                        },
-                        param: {
-                            input: [...rawParams],
-                            _arr: [...paramsArr],
-                        },
-                    };
-
-                    node.instances.push(i);
-                });
+                if (node._mpEditor && !this.inheritInst) {
+                    let model = node._mpEditor.getModel();
+                    let legacy = URMultiPage.toLegacy(model, node._mpEditor.getContext());
+                    this.multi = model;
+                    this.expression = legacy.expression;
+                    this.instances = legacy.instances;
+                }
             }
+            delete node._mpEditor;
+        },
+        oneditcancel: function () {
+            delete this._mpEditor;
         },
         oneditdelete: function () {
             var pageId = this.id;
@@ -680,14 +500,14 @@
             id="expression-invalid"
             style="display: none; font-size: 10px; line-height: 12px; color: red; padding-left: 105px;"
         >
-            must include {x}
+            must include {name}
         </div>
     </div>
     <div class="form-row" id="instances-map" >
-        <label for="node-config-input-instances"
+        <label style="width: auto;"
             ><i class="fa fa-tags"></i> <span data-i18n="ur_page.label.instances"></span
         ></label>
-        <ol id="node-config-input-instance-expressions-list"></ol>
+        <div id="ur-mp-editor"></div>
     </div>
     <div class="form-row">
         <label for="node-config-input-access"><i class="fa fa-lock"></i> Access</label>

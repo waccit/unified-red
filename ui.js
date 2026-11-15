@@ -19,6 +19,8 @@ module.exports = function (RED) {
         updateUi: updateUi,
         ev: ev,
         makeMenuTree: makeMenuTree,
+        getMultiDiscovery: getMultiDiscovery,
+        resetMultiDiscovery: resetMultiDiscovery,
     };
 };
 
@@ -37,6 +39,10 @@ var baseConfiguration = {};
 var io;
 var menu = [];
 var inheritedPages = {}; // schema: <key=refPage.id, value=[inhPage1, inhPage2, inhPage3, ...]>
+// Multi Page discovery: what topic routing saw since deploy, per (template) page id.
+// schema: <key=page.id, value={ since, seen: {instanceId: {n, last, topic}}, unmatched: {key: {vals, n, first, last, topic}} }>
+var multiDiscovery = {};
+var MULTI_DISCOVERY_MAX_UNMATCHED = 500;
 var globals = [];
 var settings = {};
 var updateValueEventName = 'update-value';
@@ -359,6 +365,7 @@ function add(opt) {
                 let sortedVars = opt.control.sortedVars;
                 let instanceParams = opt.control.instanceParams;
                 let instanceIds = opt.control.instanceIds;
+                let instanceStrict = opt.control.instanceStrict || [];
 
                 let matchedId = null;
 
@@ -376,6 +383,11 @@ function add(opt) {
                                 instanceTopicRegex = instanceTopicRegex.replace(new RegExp('\\{' + varName + '\\}', 'gi'), escapedVal);
                             }
                         }
+                        // Pages built with the instance table (strict) never treat an unset variable as a
+                        // wildcard: it would match other instances' topics.
+                        if (instanceStrict[i] && /\{[^/}]*}/.test(instanceTopicRegex)) {
+                            continue;
+                        }
                         instanceTopicRegex = instanceTopicRegex.replace(/\{[^/}]*}/g, '[\\w\\. ]+');
                         if (new RegExp('^' + instanceTopicRegex + '$').test(topic)) {
                             matchedId = instanceIds[i];
@@ -386,6 +398,7 @@ function add(opt) {
 
                 if (matchedId !== null) {
                     newId += matchedId;
+                    recordMultiSeen(opt.page.id, matchedId, topic);
                 } else {
                     // Fallback: extract variables via capture groups (original approach).
                     // Used when instanceParams is unavailable or no instance matched.
@@ -402,8 +415,10 @@ function add(opt) {
                         for (let i = 1; i < topicMatches.length; i++) {
                             varMap[patternMatches[i]] = topicMatches[i];
                         }
+                        // matched the pattern, but no instance has these values
+                        recordMultiUnmatched(opt.page.id, varMap, topic);
                     }
-                    for (v of sortedVars) {
+                    for (let v of sortedVars) {
                         newId += '.' + v + varMap[v];
                     }
                 }
@@ -925,7 +940,7 @@ function addControl(folders, page, group, tab, control) {
                 // never receives the instance routing data unless we propagate it back here.
                 if (inhCtrl.instanceParams && inhCtrl.instanceIds && inhCtrl.sortedVars) {
                     if (!control._inhPageInstances) {
-                        control._inhPageInstances = { sortedVars: [], instanceParams: [], instanceIds: [] };
+                        control._inhPageInstances = { sortedVars: [], instanceParams: [], instanceIds: [], instanceStrict: [] };
                     }
                     inhCtrl.sortedVars.forEach(v => {
                         if (!control._inhPageInstances.sortedVars.includes(v)) control._inhPageInstances.sortedVars.push(v);
@@ -933,6 +948,9 @@ function addControl(folders, page, group, tab, control) {
                     control._inhPageInstances.sortedVars.sort();
                     control._inhPageInstances.instanceParams = control._inhPageInstances.instanceParams.concat(inhCtrl.instanceParams);
                     control._inhPageInstances.instanceIds = control._inhPageInstances.instanceIds.concat(inhCtrl.instanceIds);
+                    control._inhPageInstances.instanceStrict = control._inhPageInstances.instanceStrict.concat(
+                        inhCtrl.instanceIds.map((id, i) => !!(inhCtrl.instanceStrict && inhCtrl.instanceStrict[i]))
+                    );
                 }
             });
         }
@@ -960,8 +978,8 @@ function addControl(folders, page, group, tab, control) {
                 }
             }
 
-            // split string as prefix and instance nums
-            let rx = /^(.*)(\{x\})(.*)$/gi;
+            // split string as prefix and instance nums ({name}, or legacy {x})
+            let rx = /^(.*)(\{(?:x|name)\})(.*)$/i;
 
             let expressionArr = rx.exec(expression);
             // expressionArr[0]: input text (expression)
@@ -981,10 +999,22 @@ function addControl(folders, page, group, tab, control) {
             let instanceNames = [];
             let instanceParams = [];
             let instanceIds = [];
+            let instanceOrders = [];
+            let instanceStrict = [];
             let sortedVars = [];
 
             instances.forEach((instance) => {
                 if (instance.names && instance.param) {
+                    // instance table pages carry their global position (idx) so pages split by template
+                    // still sort in table order; older pages use their position in this list
+                    let base = instanceNames.length;
+                    let count = instance.names._arr.length;
+                    instanceOrders = instanceOrders.concat(
+                        Array.isArray(instance.idx) && instance.idx.length === count
+                            ? instance.idx
+                            : instance.names._arr.map((n, j) => base + j)
+                    );
+                    instanceStrict = instanceStrict.concat(instance.names._arr.map(() => !!instance.strict));
                     instanceNames = instanceNames.concat(instance.names._arr);
                     instanceParams = instanceParams.concat(instance.param._arr);
 
@@ -1157,7 +1187,7 @@ function addControl(folders, page, group, tab, control) {
                     let instancePage = {
                         id: page.id + instanceIds[i],
                         isPage: true,
-                        order: page.config.order + '.' + i,
+                        order: page.config.order + '.' + (instanceOrders[i] !== undefined ? instanceOrders[i] : i),
                         disabled: page.config.disabled,
                         hidden: page.config.hidden,
                         instance: {
@@ -1300,12 +1330,13 @@ function addControl(folders, page, group, tab, control) {
             // Save instance routing data for the Node-RED input handler.
             // If this template page has no own instances, fall back to data accumulated
             // from inherited pages above (propagated via control._inhPageInstances).
-            let _inh = control._inhPageInstances || { sortedVars: [], instanceParams: [], instanceIds: [] };
+            let _inh = control._inhPageInstances || { sortedVars: [], instanceParams: [], instanceIds: [], instanceStrict: [] };
             delete control._inhPageInstances;
 
             control['sortedVars'] = sortedVars.length ? sortedVars : _inh.sortedVars;
             control['instanceParams'] = instanceParams.length ? instanceParams : _inh.instanceParams;
             control['instanceIds'] = instanceIds.length ? instanceIds : _inh.instanceIds;
+            control['instanceStrict'] = instanceParams.length ? instanceStrict : _inh.instanceStrict || [];
         }
         // Single Page
         else if (page.config.pageType === 'single' || page.config.isSingle) {
@@ -1496,61 +1527,143 @@ function addInheritedPage(RED, page) {
     // _tab, _group, _page are ignored
     let { _tab, _group, _page, folders } = makeMenuTree(RED, page.config);
 
-    let refPage = RED.nodes.getNode(page.config.refPage);
+    let defaultRefPage = RED.nodes.getNode(page.config.refPage);
 
     // the referenced page may be disabled or deleted
-    if (!refPage) {
+    if (!defaultRefPage) {
         return remove;
     }
 
-    let inhConfig = {
-        id: page.id,
-        name: page.name,
-        folders,
-        config: {
-            ...refPage.config,
-            id: page.id,
-            name: page.config.name,
-            pathName: page.config.pathName,
-            folder: page.config.folder,
-            pageType: page.config.pageType,
-            refPage: page.config.refPage,
-            order: page.config.order,
-            width: page.config.width,
-            disabled: page.config.disabled,
-            hidden: page.config.hidden,
-            expression: page.config.inheritInst ? refPage.config.expression : page.config.expression,
-            instances: page.config.inheritInst ? refPage.config.instances : page.config.instances,
-            access: page.config.access,
-            accessBehavior: page.config.accessBehavior,
-        },
-    };
-
-    let inhPage = updateAndClone(refPage, inhConfig);
-
     removeFromInheritedPages(page.id);
 
-    // update inheritedPages dict
-    let idx = 0;
-    inhPage._idx = idx;
-    if (inheritedPages && inheritedPages.hasOwnProperty(refPage.id)) {
-        let indices = [];
-        inheritedPages[refPage.id].forEach((inhPage) => {
-            indices[inhPage._idx] = inhPage._idx;
-        });
-        idx = indices.findIndex((i) => typeof i === 'undefined');
-        if (idx < 0) {
-            idx = inheritedPages[refPage.id].length;
-        }
-        inhPage._idx = idx;
-        inheritedPages[refPage.id].splice(idx, 0, inhPage);
-    } else {
-        inheritedPages[refPage.id] = [inhPage];
-    }
+    // Rows of an instance table may each use a different template (referenced page).
+    // Register one inherited page per template, each holding only that template's instances.
+    let subsets = splitInstancesByTemplate(page, defaultRefPage);
 
-    inhPage.removes = updateInhPageInMenu(RED, inhPage, idx);
+    subsets.forEach((subset, k) => {
+        let refPage = subset.refId === defaultRefPage.id ? defaultRefPage : RED.nodes.getNode(subset.refId);
+        if (!refPage) {
+            return;
+        }
+
+        // a single template keeps the page's own id, so existing menus and paths are unchanged
+        let inhId = subsets.length > 1 ? page.id + '~' + k + '~' : page.id;
+
+        let inhConfig = {
+            id: inhId,
+            name: page.name,
+            folders,
+            _srcPageId: page.id,
+            config: {
+                ...refPage.config,
+                id: inhId,
+                name: page.config.name,
+                pathName: page.config.pathName,
+                folder: page.config.folder,
+                pageType: page.config.pageType,
+                refPage: refPage.id,
+                order: page.config.order,
+                width: page.config.width,
+                disabled: page.config.disabled,
+                hidden: page.config.hidden,
+                expression: subset.expression,
+                instances: subset.instances,
+                access: page.config.access,
+                accessBehavior: page.config.accessBehavior,
+            },
+        };
+
+        let inhPage = updateAndClone(refPage, inhConfig);
+
+        // update inheritedPages dict
+        let idx = 0;
+        inhPage._idx = idx;
+        if (inheritedPages && inheritedPages.hasOwnProperty(refPage.id)) {
+            let indices = [];
+            inheritedPages[refPage.id].forEach((inhPage) => {
+                indices[inhPage._idx] = inhPage._idx;
+            });
+            idx = indices.findIndex((i) => typeof i === 'undefined');
+            if (idx < 0) {
+                idx = inheritedPages[refPage.id].length;
+            }
+            inhPage._idx = idx;
+            inheritedPages[refPage.id].splice(idx, 0, inhPage);
+        } else {
+            inheritedPages[refPage.id] = [inhPage];
+        }
+
+        inhPage.removes = updateInhPageInMenu(RED, inhPage, idx);
+    });
 
     return remove;
+}
+
+/**
+ * Splits an inherited page's instances by template (referenced page).
+ * Legacy pages, and pages that inherit their instances, give a single subset.
+ *
+ * @returns {Array<{refId: string, expression: string, instances: Array}>}
+ */
+function splitInstancesByTemplate(page, defaultRefPage) {
+    if (page.config.inheritInst) {
+        return [
+            {
+                refId: defaultRefPage.id,
+                expression: defaultRefPage.config.expression,
+                instances: defaultRefPage.config.instances,
+            },
+        ];
+    }
+
+    let instances = page.config.instances || [];
+    let hasTemplates = instances.some((inst) => inst && Array.isArray(inst.templates));
+    if (!hasTemplates) {
+        return [{ refId: defaultRefPage.id, expression: page.config.expression, instances }];
+    }
+
+    let byRef = {};
+    let order = [];
+    instances.forEach((inst) => {
+        if (!inst || !inst.names || !inst.param) {
+            return;
+        }
+        let names = inst.names._arr || [];
+        names.forEach((name, j) => {
+            let refId = (inst.templates && inst.templates[j]) || defaultRefPage.id;
+            if (!byRef[refId]) {
+                byRef[refId] = [];
+                order.push(refId);
+            }
+            let list = byRef[refId];
+            let entry = list.length && list[list.length - 1]._src === inst ? list[list.length - 1] : null;
+            if (!entry) {
+                entry = {
+                    _src: inst,
+                    names: { input: '', _arr: [] },
+                    param: { input: inst.param.input, _arr: [] },
+                    templates: [],
+                    idx: [],
+                    strict: !!inst.strict,
+                };
+                list.push(entry);
+            }
+            entry.names._arr.push(name);
+            entry.param._arr.push(inst.param._arr[j]);
+            entry.templates.push(refId);
+            entry.idx.push(Array.isArray(inst.idx) ? inst.idx[j] : j);
+        });
+    });
+
+    return order.map((refId) => ({
+        refId,
+        expression: page.config.expression,
+        instances: byRef[refId].map((entry) => {
+            let { _src, ...rest } = entry;
+            rest.names.input = rest.names._arr.join(',');
+            return rest;
+        }),
+    }));
 }
 
 function addLink(folders, config) {
@@ -1767,15 +1880,96 @@ function makeMenuTree(RED, config) {
 }
 
 function removeFromInheritedPages(pageId) {
-    for (let pagesList of Object.values(inheritedPages)) {
-        let oldInhPage = pagesList.find((ip) => ip.id == pageId);
+    let isMine = (ip) => ip.id == pageId || ip._srcPageId == pageId;
 
-        if (oldInhPage && oldInhPage.removes) {
-            for (let remove of Object.values(oldInhPage.removes)) {
-                remove();
+    for (let refId of Object.keys(inheritedPages)) {
+        let mine = (inheritedPages[refId] || []).filter(isMine);
+
+        mine.forEach((oldInhPage) => {
+            if (oldInhPage.removes) {
+                for (let remove of Object.values(oldInhPage.removes)) {
+                    remove();
+                }
+            }
+        });
+
+        // drop stale entries (e.g. a template that no row uses anymore)
+        if (inheritedPages[refId]) {
+            inheritedPages[refId] = inheritedPages[refId].filter((ip) => !isMine(ip));
+            if (inheritedPages[refId].length === 0) {
+                delete inheritedPages[refId];
             }
         }
     }
+}
+
+// ---------------------------------------------------------------- Multi Page discovery
+
+function multiDiscoveryStore(pageId) {
+    if (!multiDiscovery[pageId]) {
+        multiDiscovery[pageId] = { since: Date.now(), seen: {}, unmatched: {} };
+    }
+    return multiDiscovery[pageId];
+}
+
+function recordMultiSeen(pageId, instanceId, topic) {
+    if (!pageId) return;
+    let store = multiDiscoveryStore(pageId);
+    let s = store.seen[instanceId];
+    if (!s) {
+        s = store.seen[instanceId] = { n: 0, last: 0, topic: '' };
+    }
+    s.n++;
+    s.last = Date.now();
+    s.topic = topic;
+}
+
+function recordMultiUnmatched(pageId, varMap, topic) {
+    if (!pageId) return;
+    let store = multiDiscoveryStore(pageId);
+    let keys = Object.keys(varMap).sort();
+    if (!keys.length) return;
+    let key = keys.map((k) => k + '=' + varMap[k]).join('&');
+    let u = store.unmatched[key];
+    if (!u) {
+        if (Object.keys(store.unmatched).length >= MULTI_DISCOVERY_MAX_UNMATCHED) {
+            return;
+        }
+        u = store.unmatched[key] = { vals: { ...varMap }, n: 0, first: Date.now(), last: 0, topic: '' };
+    }
+    u.n++;
+    u.last = Date.now();
+    u.topic = topic;
+}
+
+/**
+ * Discovery data for the given page ids (the page itself and/or the templates it inherits),
+ * merged into one { since, seen, unmatched } object.
+ */
+function getMultiDiscovery(pageIds) {
+    let out = { since: null, seen: {}, unmatched: {}, now: Date.now() };
+    (pageIds || []).forEach((id) => {
+        let store = multiDiscovery[id];
+        if (!store) return;
+        out.since = out.since === null ? store.since : Math.min(out.since, store.since);
+        Object.keys(store.seen).forEach((k) => {
+            let a = out.seen[k];
+            let b = store.seen[k];
+            out.seen[k] = a ? { n: a.n + b.n, last: Math.max(a.last, b.last), topic: a.last > b.last ? a.topic : b.topic } : { ...b };
+        });
+        Object.keys(store.unmatched).forEach((k) => {
+            let a = out.unmatched[k];
+            let b = store.unmatched[k];
+            out.unmatched[k] = a
+                ? { vals: a.vals, n: a.n + b.n, first: Math.min(a.first, b.first), last: Math.max(a.last, b.last), topic: a.last > b.last ? a.topic : b.topic }
+                : { ...b, vals: { ...b.vals } };
+        });
+    });
+    return out;
+}
+
+function resetMultiDiscovery(pageId) {
+    delete multiDiscovery[pageId];
 }
 
 /**

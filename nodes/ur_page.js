@@ -1,3 +1,5 @@
+var path = require('path');
+
 module.exports = function (RED) {
     var ui = require('../ui')(RED);
 
@@ -22,9 +24,14 @@ module.exports = function (RED) {
             inheritInst: config.inheritInst || false,
             expression: config.expression || '',
             instances: this.instances || config.instances || [],
+            // instance table (v2); `expression` and `instances` above are derived from it by the editor
+            multi: config.multi || null,
             access: config.access || '',
             accessBehavior: config.accessBehavior || 'disable',
         };
+
+        // discovery counts start again with each deploy of this page
+        ui.resetMultiDiscovery(this.id);
 
         this.on('close', ui.addInheritedPage(RED, this));
 
@@ -40,4 +47,30 @@ module.exports = function (RED) {
     }
 
     RED.nodes.registerType('ur_page', PageNode);
+
+    // Editor scripts for the Multi Page instance table
+    var editorLibs = ['ur_multipage.js', 'ur_multipage_editor.js'];
+    RED.httpAdmin.get('/ur_page/lib/:file', function (req, res) {
+        if (editorLibs.indexOf(req.params.file) < 0) {
+            return res.sendStatus(404);
+        }
+        res.sendFile(path.join(__dirname, 'lib', req.params.file));
+    });
+
+    // Multi Page discovery: value sets seen by topic routing since deploy.
+    // ?ids=<page id>,<template page id>,...
+    var needsRead = RED.auth && RED.auth.needsPermission ? RED.auth.needsPermission('ur_page.read') : function (req, res, next) {
+        next();
+    };
+    RED.httpAdmin.get('/ur_page/discovery', needsRead, function (req, res) {
+        var ids = String(req.query.ids || '')
+            .split(',')
+            .map(function (s) {
+                return s.trim();
+            })
+            .filter(function (s) {
+                return s;
+            });
+        res.json(ui.getMultiDiscovery(ids));
+    });
 };
