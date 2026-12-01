@@ -30,19 +30,22 @@
                                     <div class="col-4">
                                         <ul class="header-buttons">
                                             <li>
-                                                <mat-form-field>
-                                                    <mat-label>Logs List</mat-label>
-                                                    <mat-select (selectionChange)="loadLog($event)" [(value)]="log">
-                                                        @if (logs.length == 0) {
-                                                            <mat-option>No Logs Found</mat-option>
-                                                        }
-                                                        @for (l of logs; track l) {
-                                                            <mat-option [value]="l">
-                                                                {{ prettyLogName(l) }}
-                                                            </mat-option>
-                                                        }
-                                                    </mat-select>
-                                                </mat-form-field>
+                                                <mat-select
+                                                    class="log-select"
+                                                    aria-label="Logs list"
+                                                    placeholder="Select log"
+                                                    (selectionChange)="loadLog($event)"
+                                                    [(value)]="log"
+                                                >
+                                                    @if (logs.length == 0) {
+                                                        <mat-option>No Logs Found</mat-option>
+                                                    }
+                                                    @for (l of logs; track l) {
+                                                        <mat-option [value]="l">
+                                                            {{ prettyLogName(l) }}
+                                                        </mat-option>
+                                                    }
+                                                </mat-select>
                                             </li>
                                         </ul>
                                     </div>

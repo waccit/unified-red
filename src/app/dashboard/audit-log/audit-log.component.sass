@@ -1,3 +1,26 @@
 .mat-row:hover
     .mat-cell
         background-color: rgba(0,0,0,0.04)
+
+.log-select
+    --mat-select-trigger-text-color: rgba(0, 0, 0, 0.54)
+    --mat-select-placeholder-text-color: rgba(0, 0, 0, 0.54)
+    --mat-select-enabled-arrow-color: rgba(0, 0, 0, 0.54)
+    --mat-select-focused-arrow-color: rgba(0, 0, 0, 0.54)
+    --mat-select-trigger-text-weight: 500
+    display: flex
+    align-items: center
+    box-sizing: border-box
+    width: 200px
+    height: 45px
+    padding: 0 16px 0 20px
+    border-radius: 25px
+    background: #ffffff
+    font-weight: 500
+
+:host-context(.dark) .log-select
+    --mat-select-trigger-text-color: #919aa3
+    --mat-select-placeholder-text-color: #919aa3
+    --mat-select-enabled-arrow-color: #919aa3
+    --mat-select-focused-arrow-color: #919aa3
+    background: #3c4452
