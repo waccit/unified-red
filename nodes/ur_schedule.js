@@ -1016,6 +1016,12 @@ module.exports = function (RED) {
 
         var done = ui.add({
             emitOnlyNewValues: false,
+            // The schedule widget's only front-end message is the audit-log entry
+            // sent when the user deploys schedule changes. It carries no value, so
+            // forwarding it put { payload: undefined } on the node's output and
+            // broke whatever was wired downstream. The schedule's real output
+            // comes from fireEvent.
+            forwardFrontEndInput: false,
             node: node,
             folders: folders,
             page: page,
