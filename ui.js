@@ -184,6 +184,11 @@ function add(opt) {
     if (typeof opt.persistentFrontEndValue === 'undefined') {
         opt.persistentFrontEndValue = true;
     }
+    // false for widgets whose front-end messages are bookkeeping (e.g. audit-log
+    // entries) rather than values meant for the nodes wired downstream.
+    if (typeof opt.forwardFrontEndInput === 'undefined') {
+        opt.forwardFrontEndInput = true;
+    }
     opt.convert = opt.convert || noConvert;
     opt.beforeEmit = opt.beforeEmit || beforeEmit;
     opt.convertBack = opt.convertBack || noConvert;
@@ -468,7 +473,7 @@ function add(opt) {
             if (toSend.hasOwnProperty('topic') && toSend.topic === undefined) {
                 delete toSend.topic;
             }
-            if (!msg.hasOwnProperty('_fromInput')) {
+            if (opt.forwardFrontEndInput && !msg.hasOwnProperty('_fromInput')) {
                 // TODO: too specific
                 opt.node.send(toSend); // send to following nodes
             }
