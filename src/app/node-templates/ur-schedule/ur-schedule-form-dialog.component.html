@@ -274,7 +274,7 @@
                                                             </mat-form-field>
                                                         </div>
                                                         <div class="col-xl-12 col-lg-12 col-md-12 col-sm-12">
-                                                            <div class="event-time-field">
+                                                            <div class="event-time-field" (mousedown)="onTimeInputMouseDown($event)" (click)="onTimeInputClick($event)">
                                                                 <span class="event-time-label">Time</span>
                                                                 <ngb-timepicker formControlName="time" [meridian]="true" [minuteStep]="5"></ngb-timepicker>
                                                             </div>

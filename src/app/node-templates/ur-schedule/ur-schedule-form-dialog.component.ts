@@ -97,6 +97,9 @@ export class UrScheduleFormDialogComponent implements OnInit {
     dialogTitle: string;
     action: string;
     events = [];
+    // Time input focused by the current mousedown; its text is selected on the
+    // matching click so the user can type straight over the hour/minute.
+    timeInputPendingSelect: HTMLInputElement | null = null;
 
     constructor(
         public dialogRef: MatDialogRef<UrScheduleFormDialogComponent>,
@@ -332,6 +335,21 @@ export class UrScheduleFormDialogComponent implements OnInit {
      * The event model stores { hour, minute } as strings; NgbTimepicker binds
      * to an NgbTimeStruct of numbers. Seconds are unused by the schedule.
      */
+    onTimeInputMouseDown(event: MouseEvent): void {
+        const target = event.target;
+        this.timeInputPendingSelect =
+            target instanceof HTMLInputElement && target !== document.activeElement ? target : null;
+    }
+
+    onTimeInputClick(event: MouseEvent): void {
+        const input = this.timeInputPendingSelect;
+        this.timeInputPendingSelect = null;
+        // Leave a drag-selection made by the focusing click alone.
+        if (input && event.target === input && input.selectionStart === input.selectionEnd) {
+            input.select();
+        }
+    }
+
     private toTimeValue(hour: any, minute: any): NgbTimeStruct {
         return { hour: parseInt(hour, 10) || 0, minute: parseInt(minute, 10) || 0, second: 0 };
     }
