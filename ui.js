@@ -494,7 +494,8 @@ function add(opt) {
             let value = JSON.stringify(msg.msg.payload.value);
             let currentValue = getCurrentValue(msg.id, msg.msg.topic);
             // log if first value or change of value
-            if (typeof currentValue === 'undefined' || JSON.stringify(currentValue.value) !== value) {
+            // currentValue is null (not undefined) for nodes that never store state, e.g. ur_button
+            if (currentValue === undefined || currentValue === null || JSON.stringify(currentValue.value) !== value) {
                 let entry = {
                     timestamp: timestamp.toLocaleString(),
                     username: msg.msg.payload.user.username,

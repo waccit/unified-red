@@ -83,6 +83,8 @@ export class UrChartComponent extends BaseNode implements OnInit {
     refLinesDisplayedColumns: string[] = ['name', 'value', 'actions'];
     availableTopics = [];
     dirty = false;
+    // Settings as last deployed, diffed against on deploy to describe the change in the audit log.
+    private deployedSnapshot: any;
     sampled = true;
     live = new BehaviorSubject<boolean>(false);
     filteredTopics: Observable<string[]>;
@@ -111,6 +113,7 @@ export class UrChartComponent extends BaseNode implements OnInit {
             this.labels[topic.topicSubbed] = topic.label;
             this.showSeries[topic.labelSubbed] = true;
         }
+        this.deployedSnapshot = this.snapshotSettings();
 
         // Init settings
         this.dataLogService
@@ -778,11 +781,106 @@ export class UrChartComponent extends BaseNode implements OnInit {
                 if (response?.rev && this.msgFlag) {
                     this.snackbar.success('Deployed successfully!');
                 }
+                // Audit only confirmed deploys, so a failed one isn't logged as a change.
+                if (response?.rev) {
+                    const deployed = this.snapshotSettings();
+                    this.send({
+                        payload: { value: this.describeSettingsChanges(this.deployedSnapshot, deployed) },
+                        point: this.data.label ? `Chart – ${this.data.label}` : 'Chart',
+                    });
+                    this.deployedSnapshot = deployed;
+                }
             });
-        this.send({
-            payload: {},
-            point: 'Chart',
-        });
+    }
+
+    private snapshotSettings() {
+        const d = this.data;
+        return JSON.parse(
+            JSON.stringify({
+                chartType: d.chartType,
+                topics: (d.topics || []).map((t) => ({ label: t.label, topic: t.topic })),
+                xrange: d.xrange,
+                xrangeunits: d.xrangeunits,
+                xrangeStartDate: d.xrangeStartDate,
+                xrangeEndDate: d.xrangeEndDate,
+                curve: d.curve,
+                live: !!d.live,
+                legend: !!d.legend,
+                showRefLines: !!d.showRefLines,
+                referenceLines: (d.referenceLines || []).map((r) => ({ name: r.name, value: r.value })),
+                timeline: !!d.timeline,
+                ymin: d.ymin,
+                ymax: d.ymax,
+                colors: d.colors || [],
+            })
+        );
+    }
+
+    /**
+     * Describe what changed between two chart-settings snapshots, e.g.
+     * "Range 24 hours → 7 days; Added topic AHU-1 RAT (ahu1/rat)".
+     */
+    private describeSettingsChanges(before, after): string {
+        const changes: string[] = [];
+        const relativeUnits = ['seconds', 'minutes', 'hours', 'days', 'months', 'years'];
+        const presetRanges = {
+            today: 'Today',
+            yesterday: 'Yesterday',
+            week_to_date: 'Week to Date',
+            last_week: 'Last Week',
+            month_to_date: 'Month to Date',
+            last_month: 'Last Month',
+            year_to_date: 'Year to Date',
+            last_year: 'Last Year',
+        };
+        const range = (s) => {
+            if (relativeUnits.includes(s.xrangeunits)) {
+                return `${s.xrange} ${s.xrangeunits}`;
+            }
+            if (s.xrangeunits === 'fixed_date_range') {
+                const day = (v) => (v ? String(v).split('T')[0] : '?');
+                return `${day(s.xrangeStartDate)} to ${day(s.xrangeEndDate)}`;
+            }
+            return presetRanges[s.xrangeunits] || s.xrangeunits;
+        };
+        const show = (v) => (v === null || v === undefined || v === '' || Number.isNaN(v) ? 'auto' : String(v));
+        const onOff = (v) => (v ? 'on' : 'off');
+        const changed = (label: string, a, b) => {
+            if (a !== b) {
+                changes.push(`${label} ${a} → ${b}`);
+            }
+        };
+
+        changed('Type', before.chartType, after.chartType);
+        changed('Range', range(before), range(after));
+
+        const topicKey = (t) => `${t.label}|${t.topic}`;
+        const topicText = (t) => `${t.label} (${t.topic})`;
+        const beforeTopics = new Set(before.topics.map(topicKey));
+        const afterTopics = new Set(after.topics.map(topicKey));
+        after.topics.filter((t) => !beforeTopics.has(topicKey(t))).forEach((t) => changes.push(`Added topic ${topicText(t)}`));
+        before.topics.filter((t) => !afterTopics.has(topicKey(t))).forEach((t) => changes.push(`Removed topic ${topicText(t)}`));
+
+        changed('Live', onOff(before.live), onOff(after.live));
+        changed('Curve', show(before.curve), show(after.curve));
+        changed('Legend', onOff(before.legend), onOff(after.legend));
+        changed('Timeline', onOff(before.timeline), onOff(after.timeline));
+        changed('Y min', show(before.ymin), show(after.ymin));
+        changed('Y max', show(before.ymax), show(after.ymax));
+        changed('Reference lines', onOff(before.showRefLines), onOff(after.showRefLines));
+
+        const lineKey = (r) => `${r.name}|${r.value}`;
+        const lineText = (r) => `${r.name} (${r.value})`;
+        const beforeLines = new Set(before.referenceLines.map(lineKey));
+        const afterLines = new Set(after.referenceLines.map(lineKey));
+        after.referenceLines.filter((r) => !beforeLines.has(lineKey(r))).forEach((r) => changes.push(`Added reference line ${lineText(r)}`));
+        before.referenceLines.filter((r) => !afterLines.has(lineKey(r))).forEach((r) => changes.push(`Removed reference line ${lineText(r)}`));
+
+        if (JSON.stringify(before.colors) !== JSON.stringify(after.colors)) {
+            changes.push('Colors changed');
+        }
+
+        return changes.length ? changes.join('; ') : 'No changes';
     }
 
     // written to convert UTC to local time and convert date into format used in flows.json

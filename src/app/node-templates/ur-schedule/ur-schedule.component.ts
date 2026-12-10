@@ -44,14 +44,14 @@ export class UrScheduleComponent extends BaseNode implements AfterViewInit {
         slotLabelFormat: {
             hour: 'numeric',
             minute: '2-digit',
-            meridiem: false,
-            hour12: false,
+            meridiem: 'short',
+            hour12: true,
         },
         eventTimeFormat: {
             hour: 'numeric',
             minute: '2-digit',
-            meridiem: false,
-            hour12: false,
+            meridiem: 'short',
+            hour12: true,
         },
         events: [],
         editable: true,
@@ -67,6 +67,10 @@ export class UrScheduleComponent extends BaseNode implements AfterViewInit {
 
     dirty = false;
     mobile = undefined;
+
+    // Snapshot of the schedule as last deployed, diffed against on deploy to
+    // describe the change in the audit log.
+    private deployedSnapshot: { weekdays: any[]; dates: any[]; holidays: any[] };
 
     private calendarReady = new BehaviorSubject<boolean>(false);
 
@@ -85,6 +89,7 @@ export class UrScheduleComponent extends BaseNode implements AfterViewInit {
 
     ngAfterViewInit(): void {
         super.ngAfterViewInit();
+        this.deployedSnapshot = this.snapshotSchedules();
         this.setupScheduleAccess();
         this.calendarReady
             .asObservable()
@@ -603,12 +608,84 @@ export class UrScheduleComponent extends BaseNode implements AfterViewInit {
                     // deploy: if the request failed the edits really are still pending.
                     this.dirty = false;
                     this.snackbar.success('Deployed successfully!');
+                    // Audit only confirmed deploys, so a failed one isn't logged as a change.
+                    const deployed = this.snapshotSchedules();
+                    this.send({
+                        payload: { value: this.describeScheduleChanges(this.deployedSnapshot, deployed) },
+                        point: this.data.label ? `Schedule – ${this.data.label}` : 'Schedule',
+                    });
+                    this.deployedSnapshot = deployed;
                 }
             });
-        this.send({
-            payload: {},
-            point: 'Schedule',
-        });
+    }
+
+    private snapshotSchedules() {
+        return JSON.parse(
+            JSON.stringify({
+                weekdays: this.data?.weekdays || [],
+                dates: this.data?.dates || [],
+                holidays: this.data?.holidays || [],
+            })
+        );
+    }
+
+    /**
+     * Describe what changed between two schedule snapshots, e.g.
+     * "Added Mon, Tue 8:00 AM On; Removed 12/25 6:00 PM Off".
+     * A moved or edited event shows up as a removal plus an addition.
+     */
+    private describeScheduleChanges(before, after): string {
+        const weekdayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+        const time = (sch) => moment({ hour: Number(sch.hour), minute: Number(sch.minute) }).format('h:mm A');
+
+        // Events that are in `a` but not in `b`, matched by key (multiset, so duplicates count).
+        const missingFrom = (a: any[], b: any[], key: (sch) => string) => {
+            const remaining = new Map<string, number>();
+            for (const sch of b) {
+                remaining.set(key(sch), (remaining.get(key(sch)) || 0) + 1);
+            }
+            return a.filter((sch) => {
+                const n = remaining.get(key(sch)) || 0;
+                remaining.set(key(sch), n - 1);
+                return n <= 0;
+            });
+        };
+
+        // Weekday events with the same time and value are grouped: "Mon, Tue, Wed 8:00 AM On".
+        const weekdayKey = (sch) => `${Number(sch.weekday)}|${Number(sch.hour)}|${Number(sch.minute)}|${sch.value}`;
+        const describeWeekdays = (events: any[]) => {
+            const groups = new Map<string, { sch: any; days: number[] }>();
+            for (const sch of events) {
+                const k = `${Number(sch.hour)}|${Number(sch.minute)}|${sch.value}`;
+                if (!groups.has(k)) {
+                    groups.set(k, { sch, days: [] });
+                }
+                groups.get(k).days.push(Number(sch.weekday));
+            }
+            return [...groups.values()].map(({ sch, days }) => {
+                const dayList = [...new Set(days)]
+                    .sort((x, y) => x - y)
+                    .map((d) => weekdayNames[d])
+                    .join(', ');
+                return `${dayList} ${time(sch)} ${sch.value}`;
+            });
+        };
+
+        const dateKey = (sch) => `${sch.date}|${Number(sch.hour)}|${Number(sch.minute)}|${sch.value}`;
+        const describeDate = (sch) => `${sch.date} ${time(sch)} ${sch.value}`;
+
+        const holidayKey = (sch) => `${sch.name}|${Number(sch.hour)}|${Number(sch.minute)}|${sch.value}`;
+        const describeHoliday = (sch) => `holiday "${sch.name}" ${time(sch)} ${sch.value}`;
+
+        const changes = (op: 'Added' | 'Removed', from, to) =>
+            [
+                ...describeWeekdays(missingFrom(from.weekdays, to.weekdays, weekdayKey)),
+                ...missingFrom(from.dates, to.dates, dateKey).map(describeDate),
+                ...missingFrom(from.holidays, to.holidays, holidayKey).map(describeHoliday),
+            ].map((text) => `${op} ${text}`);
+
+        const all = [...changes('Added', after, before), ...changes('Removed', before, after)];
+        return all.length ? all.join('; ') : 'No changes';
     }
 
     private renderDateRange() {
