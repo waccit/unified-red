@@ -719,13 +719,6 @@ function updateUi(to) {
     }
     process.nextTick(function () {
         try {
-            if (to !== io) {
-                // Diagnostics: a browser just connected - log how big the menu payload is
-                var t0 = Date.now();
-                var total = sz({ site: baseConfiguration.site, menu: menu, globals: globals });
-                console.log('[Unified-RED] ui-controls payload: ' + (total / 1048576).toFixed(1) + ' MB (stringify ' + (Date.now() - t0) + ' ms)');
-                reportMenuSizes();
-            }
             to.emit('ui-controls', {
                 site: baseConfiguration.site,
                 // theme: baseConfiguration.theme,
@@ -734,59 +727,9 @@ function updateUi(to) {
             });
         } catch (err) {
             console.error('[Unified-RED] ui-controls too large to send: ' + err.message);
-            reportMenuSizes();
         } finally {
             updateUiPending = false;
         }
-    });
-}
-
-// Diagnostics: JSON size of an object (-1 = too large to stringify)
-function sz(o) {
-    try {
-        return JSON.stringify(o).length;
-    } catch (e) {
-        return -1;
-    }
-}
-
-function reportMenuSizes() {
-    var pages = [];
-    var widgets = [];
-    (function walk(items, path) {
-        (items || []).forEach(function (it) {
-            var name = path + '/' + (it.title || it.header || it.name || it.id);
-            if (it.type && !it.items) {
-                var keys = {};
-                Object.keys(it).forEach(function (k) {
-                    keys[k] = sz(it[k]);
-                });
-                widgets.push({ size: sz(it), name: name, keys: keys });
-            } else {
-                if (it.isPage) {
-                    pages.push({ size: sz(it), name: name, children: (it.items || []).length });
-                }
-                walk(it.items, name);
-            }
-        });
-    })(menu, '');
-    var big = function (x) {
-        return x < 0 ? Infinity : x;
-    };
-    console.log('[Unified-RED] globals=' + sz(globals) + ' site=' + sz(baseConfiguration.site));
-    pages.sort(function (a, b) {
-        return big(b.size) - big(a.size);
-    });
-    console.log('[Unified-RED] page count=' + pages.length + ', largest pages:');
-    pages.slice(0, 10).forEach(function (p) {
-        console.log('  ' + p.size + '  ' + p.name);
-    });
-    widgets.sort(function (a, b) {
-        return big(b.size) - big(a.size);
-    });
-    console.log('[Unified-RED] widget copies=' + widgets.length + ', largest:');
-    widgets.slice(0, 5).forEach(function (w) {
-        console.log('  ' + w.size + '  ' + w.name + '  ' + JSON.stringify(w.keys));
     });
 }
 
