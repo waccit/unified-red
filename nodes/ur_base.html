@@ -821,11 +821,23 @@
                 var uploadForm = $('<form id="uploadForm" method="post" enctype="multipart/form-data">').appendTo(
                     filesTab
                 );
-                $('<div>').text('Drag & drop files here to upload').appendTo(uploadForm);
+                $('<div>', { class: 'uploadLabel' })
+                    .append('<i class="fa fa-cloud-upload"></i>')
+                    .append($('<span>').text('Drag & drop files here, or click to browse'))
+                    .appendTo(uploadForm);
                 var filesInput = $('<input id="filesInput" type="file" name="files" multiple>')
                     .appendTo(uploadForm)
+                    .on('dragenter dragover', function () {
+                        uploadForm.addClass('dragover');
+                    })
+                    .on('dragleave drop', function () {
+                        uploadForm.removeClass('dragover');
+                    })
                     .change(function (e) {
                         e.preventDefault();
+                        if (!filesInput[0].files.length) {
+                            return;
+                        }
                         var progressBar = $('<div>', { class: 'uploadProgressBar' }).appendTo(uploadForm);
                         var formData = new FormData();
                         formData.append('p', $('#filebrowserpath').val() || '/');
@@ -833,7 +845,7 @@
                             formData.append('files', file);
                         }
                         $.ajax({
-                            url: './ur_base/filebrowser/upload/',
+                            url: 'ur_base/filebrowser/upload/',
                             type: 'post',
                             enctype: 'multipart/form-data',
                             data: formData,
@@ -843,6 +855,11 @@
                             timeout: 600000,
                             success: function () {
                                 refreshFileSystem();
+                            },
+                            error: function (xhr) {
+                                filesInput.val('');
+                                progressBar.remove();
+                                RED.notify('Upload failed: ' + (xhr.statusText || 'error') + ' (' + xhr.status + ')', 'error');
                             },
                             xhr: function () {
                                 var xhr = $.ajaxSettings.xhr();
@@ -1491,41 +1508,63 @@
 
     #uploadForm {
         position: relative;
+        height: 100px;
         margin: 12px 0px;
         color: #555;
-        border: 2px #555 dashed;
+        border: 2px #aaa dashed;
         border-radius: 4px;
-        background: #f0f0f0;
+        background: #f7f7f7;
+        transition: border-color 0.15s, background-color 0.15s;
     }
 
-    #uploadForm div {
+    #uploadForm:hover,
+    #uploadForm.dragover {
+        border-color: #2196f3;
+        background: #eef6fe;
+        color: #2196f3;
+    }
+
+    #uploadForm .uploadLabel {
         position: absolute;
-        top: 40px;
-        left: 0px;
-        right: 0px;
+        inset: 0;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
         text-align: center;
         user-select: none;
         pointer-events: none;
     }
 
-    #uploadForm .uploadProgressBar {
-        margin: 5px 0px;
-        border: 1px solid #ddd;
-        border-radius: 4px;
-        width: 0px;
-        background-color: #2196f3;
-        color: white;
-        text-align: center;
-        transition: 1s linear width;
-        -webkit-transition: 1s linear width;
-        -moz-transition: 1s linear width;
-        -o-transition: 1s linear width;
-        -ms-transition: 1s linear width;
+    #uploadForm .uploadLabel i {
+        font-size: 24px;
     }
 
+    /* The real input covers the drop zone so clicks and drops reach it, but stays invisible. */
     #uploadForm #filesInput {
+        position: absolute;
+        inset: 0;
         width: 100%;
-        height: 100px;
+        height: 100%;
+        opacity: 0;
+        cursor: pointer;
+    }
+
+    #uploadForm .uploadProgressBar {
+        position: absolute;
+        left: 0;
+        bottom: 0;
+        height: 18px;
+        line-height: 18px;
+        width: 0px;
+        border-radius: 0 0 2px 2px;
+        background-color: #2196f3;
+        color: white;
+        font-size: 11px;
+        text-align: center;
+        pointer-events: none;
+        transition: 1s linear width;
     }
 </style>
 <script src="./ur_base/js/jquery.dataTables.min.js"></script>
@@ -1648,7 +1687,7 @@
         .appendTo(toolbarMenu)
         .click(function () {
             let p = filebrowserpath.val() + 'new folder';
-            $.post('./ur_base/filebrowser/new/', { p: p }, function (result) {
+            $.post('ur_base/filebrowser/new/', { p: p }, function (result) {
                 if (result === 'ok') {
                     refreshFileSystem();
                 }
@@ -1717,7 +1756,7 @@
                 .data()
                 .toArray()
                 .map((s) => currentPath + s.name);
-            $.post('./ur_base/filebrowser/delete/', { files: selected }, function (result) {
+            $.post('ur_base/filebrowser/delete/', { files: selected }, function (result) {
                 if (result.success > 0) {
                     refreshFileSystem();
                 }
@@ -1793,7 +1832,7 @@
     async function refreshFileSystem(path) {
         try {
             let p = path || filebrowserpath.val();
-            let data = await $.get('./ur_base/filebrowser/list/', { p: p });
+            let data = await $.get('ur_base/filebrowser/list/', { p: p });
             if (data.path && data.files) {
                 filebrowserpath.val(data.path.charAt(data.path.length - 1) === '/' ? data.path : data.path + '/');
                 if (filebrowser) {
@@ -1808,7 +1847,7 @@
     refreshFileSystem('/');
 
     function moveFileSystem(files) {
-        $.post('./ur_base/filebrowser/move/', { files: files }, function (result) {
+        $.post('ur_base/filebrowser/move/', { files: files }, function (result) {
             if (result.success > 0) {
                 refreshFileSystem();
             }
@@ -1816,7 +1855,7 @@
     }
 
     function copyFileSystem(files) {
-        $.post('./ur_base/filebrowser/copy/', { files: files }, function (result) {
+        $.post('ur_base/filebrowser/copy/', { files: files }, function (result) {
             if (result.success > 0) {
                 refreshFileSystem();
             }
@@ -1824,7 +1863,7 @@
     }
 
     let uiRoot = '/ui';
-    $.get('./uisettings', function (uiSettings) {
+    $.get('uisettings', function (uiSettings) {
         uiRoot = uiSettings.path || '/ui';
     });
     let possibleApiRoots = ['/', '/admin/', '/node-red/'];

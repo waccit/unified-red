@@ -102,70 +102,79 @@ module.exports = function (RED) {
 
     RED.library.register('themes');
 
-    RED.httpAdmin.get('/uisettings', function (req, res) {
+    /**
+     * Resolve `rel` against `root` and return the absolute path, or null if the
+     * result would fall outside `root`. Leading slashes in `rel` are treated as
+     * relative to `root` (the editor sends paths like "/folder/file").
+     */
+    function resolveInside(root, rel) {
+        if (rel === undefined || rel === null) {
+            rel = '';
+        }
+        if (typeof rel !== 'string' || rel.indexOf('\0') !== -1) {
+            return null;
+        }
+        const base = path.resolve(root);
+        const resolved = path.resolve(base, '.' + path.sep + rel);
+        if (resolved === base || resolved.startsWith(base + path.sep)) {
+            return resolved;
+        }
+        return null;
+    }
+
+    const canRead = RED.auth.needsPermission('ur_base.read');
+    const canWrite = RED.auth.needsPermission('ur_base.write');
+
+    RED.httpAdmin.get('/uisettings', canRead, function (req, res) {
         res.json(set);
     });
 
-    RED.httpAdmin.get('/ur_base/js/*', function (req, res) {
-        var filename = path.join(__dirname, '../dist/assets/js', req.params[0]);
-        res.sendFile(filename, function (err) {
-            if (err) {
-                if (node) {
-                    node.warn(
-                        filename + ' not found. Maybe running in dev mode.'
-                    );
-                } else {
-                    console.log('ur_base - error:', err);
-                }
+    // Static editor assets. These are loaded via <script>/<link> tags, which do not carry the
+    // editor's bearer token, so they cannot require auth; containment is enforced instead.
+    function serveAssets(route, dir) {
+        const assetRoot = path.join(__dirname, dir);
+        RED.httpAdmin.get(route, function (req, res) {
+            const rel = req.params[0];
+            if (!resolveInside(assetRoot, rel)) {
+                res.sendStatus(403);
+                return;
             }
-        });
-    });
-
-    RED.httpAdmin.get('/ur_base/css/*', function (req, res) {
-        var filename = path.join(
-            __dirname,
-            '../dist/assets/css',
-            req.params[0]
-        );
-        res.sendFile(filename, function (err) {
-            if (err) {
-                if (node) {
-                    node.warn(
-                        filename + ' not found. Maybe running in dev mode.'
-                    );
-                } else {
-                    console.log('ur_base - error:', err);
+            res.sendFile(rel, { root: assetRoot, dotfiles: 'deny' }, function (err) {
+                if (err) {
+                    if (!res.headersSent) {
+                        res.sendStatus(err.status || 404);
+                    }
+                    if (node) {
+                        node.warn(path.join(dir, rel) + ' not found. Maybe running in dev mode.');
+                    } else {
+                        console.log('ur_base - error:', err.message);
+                    }
                 }
-            }
+            });
         });
-    });
+    }
+    serveAssets('/ur_base/js/*', '../dist/assets/js');
+    serveAssets('/ur_base/css/*', '../dist/assets/css');
+    serveAssets('/ur_base/jstree/*', '../dist/assets/jstree');
 
-    RED.httpAdmin.get('/ur_base/jstree/*', function (req, res) {
-        var filename = path.join(__dirname, '../dist/assets/jstree', req.params[0]);
-        res.sendFile(filename, function (err) {
-            if (err) {
-                if (node) {
-                    node.warn(
-                        filename + ' not found. Maybe running in dev mode.'
-                    );
-                } else {
-                    console.log('ur_base - error:', err);
-                }
-            }
-        });
-    });
+    let staticRoot = path.resolve(__dirname, '../static');
 
-    let staticRoot = path.join(__dirname, '../static/');
     const storage = multer.diskStorage({
         destination: function (req, file, callback) {
-            let absPath = path.join(staticRoot, req.body.p || '');
-            if (absPath.indexOf(staticRoot) === -1) { // do not navigate away from static root
-                absPath = staticRoot;
+            let absPath = resolveInside(staticRoot, req.body.p);
+            if (!absPath) {
+                callback(new Error('Illegal path'));
+                return;
             }
             callback(null, absPath);
         },
         filename: function (req, file, callback) {
-            callback(null, file.originalname);
+            let name = path.basename(String(file.originalname || ''));
+            if (!name || name === '.' || name === '..') {
+                callback(new Error('Illegal file name'));
+                return;
+            }
+            callback(null, name);
         },
     });
     const upload = multer({ storage: storage });
@@ -182,7 +191,7 @@ module.exports = function (RED) {
                         if (recursive) {
                             d.files = traverseDir(fullPath, recursive, filter);
                             if (filter && !d.files.length) {
-                                return; // recursive filter traverse found no files in this folder. 
+                                return; // recursive filter traverse found no files in this folder.
                             }
                         }
                         files.push(d);
@@ -212,18 +221,28 @@ module.exports = function (RED) {
         });
     }
 
-    RED.httpAdmin.get('/ur_base/filebrowser/list/', function (req, res) {
+    function toArray(value) {
+        if (value === undefined || value === null) {
+            return [];
+        }
+        return Array.isArray(value) ? value : [value];
+    }
+
+    /** Resolve a path inside staticRoot that is not staticRoot itself. */
+    function resolveEntry(rel) {
+        let p = resolveInside(staticRoot, rel);
+        return p && p !== staticRoot ? p : null;
+    }
+
+    RED.httpAdmin.get('/ur_base/filebrowser/list/', canRead, function (req, res) {
         try {
-            let filter = req.query.f || '';
+            let filter = typeof req.query.f === 'string' ? req.query.f : '';
             let recursive = !!req.query.r;
-            let absPath = path.join(staticRoot, req.query.p || '');
-            if (absPath.indexOf(staticRoot) === -1) { // do not navigate away from static root
-                absPath = staticRoot;
-            }
+            let absPath = resolveInside(staticRoot, req.query.p) || staticRoot; // do not navigate away from static root
             if (fs.existsSync(absPath)) {
                 let files = traverseDir(absPath, recursive, filter);
                 res.json({
-                    path: absPath.substr(staticRoot.length - 1) || '/',
+                    path: absPath.substr(staticRoot.length).split(path.sep).join('/') || '/',
                     files: files
                 });
             } else {
@@ -232,133 +251,98 @@ module.exports = function (RED) {
         }
         catch (e) {
             console.error(e);
-            res.send(e);
+            res.status(500).send(e.message);
         }
     });
 
-    RED.httpAdmin.post('/ur_base/filebrowser/new/', function (req, res) {
-        let absPath = path.join(staticRoot, req.body.p || '');
-        if (absPath.indexOf(staticRoot) === -1) { // do not navigate away from static root
-            res.status(500).send('Illegal path');
+    RED.httpAdmin.post('/ur_base/filebrowser/new/', canWrite, function (req, res) {
+        let absPath = resolveEntry(req.body.p);
+        if (!absPath) {
+            res.status(400).send('Illegal path');
             return;
         }
         fs.mkdir(absPath, function(err) {
             if (err) {
-                res.status(500).send(err);
+                res.status(500).send(err.message);
                 return;
             }
             res.send("ok");
         })
     });
 
-    RED.httpAdmin.post('/ur_base/filebrowser/copy/', function (req, res) {
+    function transferFiles(req, res, transfer) {
         let results = { errors: 0, success: 0 };
-        let files = Array.isArray(req.body.files) ? req.body.files : [ req.body.files ];
-        for (let i = 0; i < files.length; i++) {
-            let file = files[i];
+        for (let file of toArray(req.body.files)) {
+            let key = file && typeof file.src === 'string' ? file.src : String(file && file.src);
+            let src = file && resolveEntry(file.src);
+            if (!src) {
+                results[key] = 'Illegal source path';
+                results.errors += 1;
+                continue;
+            }
+            let dest = resolveEntry(file.dest);
+            if (!dest) {
+                results[key] = 'Illegal destination path';
+                results.errors += 1;
+                continue;
+            }
             try {
-                let src = path.join(staticRoot, file.src);
-                if (src.indexOf(staticRoot) === -1) { // do not navigate away from static root
-                    results[file.src] = 'Illegal source path';
-                    results.errors += 1;
-                    continue;
-                }
-                let dest = path.join(staticRoot, file.dest);
-                if (dest.indexOf(staticRoot) === -1) { // do not navigate away from static root
-                    results[file.src] = 'Illegal destination path';
-                    results.errors += 1;
-                    continue;
-                }
-                if (fs.lstatSync(src).isDirectory()) {
-                    copyFolderSync(src, dest);
-                } else {
-                    fs.copyFileSync(src, dest);
-                }
-                results[file.src] = true;
+                transfer(src, dest);
+                results[key] = true;
                 results.success += 1;
             } catch (err) {
-                results[file.src] = err;
+                results[key] = err.message;
                 results.errors += 1;
             }
-            if (i === files.length - 1) { // send on last result
-                res.json(results);
-            }
         }
+        res.json(results);
+    }
+
+    RED.httpAdmin.post('/ur_base/filebrowser/copy/', canWrite, function (req, res) {
+        transferFiles(req, res, function (src, dest) {
+            if (fs.lstatSync(src).isDirectory()) {
+                if (dest.startsWith(src + path.sep)) {
+                    throw new Error('Cannot copy a folder into itself');
+                }
+                copyFolderSync(src, dest);
+            } else {
+                fs.copyFileSync(src, dest);
+            }
+        });
     });
 
-    RED.httpAdmin.post('/ur_base/filebrowser/move/', function (req, res) {
+    RED.httpAdmin.post('/ur_base/filebrowser/move/', canWrite, function (req, res) {
+        transferFiles(req, res, function (src, dest) {
+            fs.renameSync(src, dest);
+        });
+    });
+
+    RED.httpAdmin.post('/ur_base/filebrowser/delete/', canWrite, function (req, res) {
         let results = { errors: 0, success: 0 };
-        let files = Array.isArray(req.body.files) ? req.body.files : [ req.body.files ];
-        for (let i = 0; i < files.length; i++) {
-            let file = files[i];
-            try {
-                let src = path.join(staticRoot, file.src);
-                if (src.indexOf(staticRoot) === -1) { // do not navigate away from static root
-                    results[file.src] = 'Illegal source path';
-                    results.errors += 1;
-                    continue;
-                }
-                let dest = path.join(staticRoot, file.dest);
-                if (dest.indexOf(staticRoot) === -1) { // do not navigate away from static root
-                    results[file.src] = 'Illegal destination path';
-                    results.errors += 1;
-                    continue;
-                }
-                fs.renameSync(src, dest);
-                results[file.src] = true;
-                results.success += 1;
-            } catch (err) {
-                results[file.src] = err;
+        for (let file of toArray(req.body.files)) {
+            let key = String(file);
+            let filepath = resolveEntry(file);
+            if (!filepath) {
+                results[key] = 'Illegal path';
                 results.errors += 1;
+                continue;
             }
-            if (i === files.length - 1) { // send on last result
-                res.json(results);
-            }
-        }
-    });
-
-    function deleteFolderRecursive(path) {
-        if(fs.existsSync(path)) {
-            fs.readdirSync(path).forEach(function(file) {
-              var curPath = path + "/" + file;
-                if(fs.lstatSync(curPath).isDirectory()) { // recurse
-                    deleteFolderRecursive(curPath);
-                } else { // delete file
-                    fs.unlinkSync(curPath);
-                }
-            });
-            fs.rmdirSync(path);
-        }
-    };
-
-    RED.httpAdmin.post('/ur_base/filebrowser/delete/', function (req, res) {
-        let results = { errors: 0, success: 0 };
-        let files = Array.isArray(req.body.files) ? req.body.files : [ req.body.files ];
-        for (let i = 0; i < files.length; i++) {
-            let file = files[i];
             try {
-                let filepath = path.join(staticRoot, file);
                 if (fs.existsSync(filepath)) {
-                    if (fs.lstatSync(filepath).isDirectory()) {
-                        deleteFolderRecursive(filepath);
-                    }
-                    else {
-                        fs.unlinkSync(filepath);
-                    }
-                    results[file] = true;
+                    fs.rmSync(filepath, { recursive: true });
+                    results[key] = true;
                     results.success += 1;
                 }
             } catch (err) {
-                results[file] = err;
+                results[key] = err.message;
                 results.errors += 1;
             }
-            if (i === files.length - 1) { // send on last result
-                res.json(results);
-            }
         }
+        res.json(results);
     });
 
-    RED.httpAdmin.post('/ur_base/filebrowser/upload/', upload.array('files'), function (req, res, next) {
+    // canWrite must run before multer so unauthenticated uploads are never written to disk.
+    RED.httpAdmin.post('/ur_base/filebrowser/upload/', canWrite, upload.array('files'), function (req, res, next) {
         res.send("ok");
     });
 };
