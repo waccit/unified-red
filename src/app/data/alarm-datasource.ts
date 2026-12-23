@@ -57,8 +57,8 @@ export class AlarmDataSource extends GenericDataSource<Alarm> {
             'value:' + item.value,
             'state:' + item.state,
             'ackreq:' + item.ackreq,
-            'ack:' + (item.acktime ? formatDate(item.acktime, 'MM/dd/yyyy HH:mm:ss', 'en') : 'no'),
-            'timestamp:' + (item.timestamp ? formatDate(item.timestamp, 'MM/dd/yyyy HH:mm:ss', 'en') : 'no'),
+            'ack:' + (item.acktime ? formatDate(item.acktime, 'MM/dd/yyyy hh:mm:ss a', 'en') : 'no'),
+            'timestamp:' + (item.timestamp ? formatDate(item.timestamp, 'MM/dd/yyyy hh:mm:ss a', 'en') : 'no'),
         ];
     }
 
