@@ -40,7 +40,7 @@
                     <ng-container matColumnDef="timestamp">
                         <mat-header-cell *matHeaderCellDef mat-sort-header>Timestamp</mat-header-cell>
                         <mat-cell *matCellDef="let row" class="mat-column-timestamp-small">
-                            {{row.timestamp | date: 'MM/dd/yyyy HH:mm:ss' }}
+                            {{row.timestamp | date: 'MM/dd/yyyy hh:mm:ss a' }}
                         </mat-cell>
                     </ng-container>
                     <ng-container matColumnDef="value">
@@ -67,7 +67,7 @@
                     <ng-container matColumnDef="acktime">
                         <mat-header-cell *matHeaderCellDef mat-sort-header>Ack</mat-header-cell>
                         <mat-cell *matCellDef="let row" class="mat-column-timestamp-small">
-                            {{row.acktime | date: 'MM/dd/yyyy HH:mm:ss' }}
+                            {{row.acktime | date: 'MM/dd/yyyy hh:mm:ss a' }}
                         </mat-cell>
                     </ng-container>
                     <mat-header-row *matHeaderRowDef="displayedColumns"></mat-header-row>

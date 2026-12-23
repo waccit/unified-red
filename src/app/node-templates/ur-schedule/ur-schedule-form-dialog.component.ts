@@ -350,6 +350,14 @@ export class UrScheduleFormDialogComponent implements OnInit {
         }
     }
 
+    /** Display an event's stored 24-hour { hour, minute } as 12-hour time, e.g. "2:00 PM". */
+    formatEventTime(hour: any, minute: any): string {
+        const h = parseInt(hour, 10) || 0;
+        const m = parseInt(minute, 10) || 0;
+        const h12 = h % 12 === 0 ? 12 : h % 12;
+        return `${h12}:${m.toString().padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`;
+    }
+
     private toTimeValue(hour: any, minute: any): NgbTimeStruct {
         return { hour: parseInt(hour, 10) || 0, minute: parseInt(minute, 10) || 0, second: 0 };
     }

@@ -910,7 +910,7 @@ module.exports = function (RED) {
                         }] @ ${new Date(soonestEvent.timestamp).toLocaleString()}`,
                 });
 
-                // schedule recovery job: find last (missed event) and fire after 5 second delay
+                // schedule recovery job: find last (missed event) and fire after 1 second delay
                 if (lastEvent) {
                     if (lastEvent.type === 'holiday') {
                         scheduleHolidayJob(lastEvent.event, secondsFromNow(1));

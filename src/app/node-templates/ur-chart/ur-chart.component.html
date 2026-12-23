@@ -36,7 +36,7 @@
                     class="mat-cell">
                     <ng-container matColumnDef="timestamp">
                         <mat-header-cell *matHeaderCellDef>Timestamp</mat-header-cell>
-                        <mat-cell *matCellDef="let row">{{row.timestamp | date: 'MM/dd/yyyy HH:mm:ss' }}
+                        <mat-cell *matCellDef="let row">{{row.timestamp | date: 'MM/dd/yyyy hh:mm:ss a' }}
                         </mat-cell>
                     </ng-container>
                     <ng-container matColumnDef="name">

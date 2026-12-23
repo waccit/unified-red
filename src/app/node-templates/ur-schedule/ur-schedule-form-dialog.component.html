@@ -292,7 +292,7 @@
                                                         <div class="task-box" (click)="eventClick(event, sidenav)" cdkDrag>
                                                             <div class="task-handle m-r-20" cdkDragHandle><mat-icon>drag_handle</mat-icon></div>
                                                             <div class="task-custom-placeholder" *cdkDragPlaceholder></div>
-                                                            <div>{{ event.hour }}:{{ event.minute }}</div>
+                                                            <div>{{ formatEventTime(event.hour, event.minute) }}</div>
                                                             <div class="m-l-30">{{event.value}}</div>
                                                         </div>
                                                     }
