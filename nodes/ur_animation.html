@@ -199,7 +199,7 @@
                     imageSelector.find('option, optgroup').remove();
                     $('<option>').text('select an image').appendTo(imageSelector);
                     let imgRoot = 'img/';
-                    $.get('./ur_base/filebrowser/list/', { p: imgRoot, f: 'jpg,png,gif', r: 1 }, function (data) {
+                    $.get('ur_base/filebrowser/list/', { p: imgRoot, f: 'jpg,png,gif', r: 1 }, function (data) {
                         let addImageOption = function (entry) {
                             if (entry.files && entry.files.length) {
                                 entry.files
